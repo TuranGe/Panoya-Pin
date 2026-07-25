@@ -34,9 +34,12 @@
 		document.addEventListener('visibilitychange', handleVisibility);
 		pageHidden = document.hidden;
 
+		window.addEventListener('keydown', handleKeydown);
+
 		return () => {
 			clearInterval(timer);
 			document.removeEventListener('visibilitychange', handleVisibility);
+			window.removeEventListener('keydown', handleKeydown);
 		};
 	});
 
@@ -232,6 +235,46 @@
 		});
 	}
 
+	// --- Klavye kısayolları: 1-9 hızlı oy, boşluk/enter sıradaki tur, M sesi aç/kapat ---
+	function isTypingTarget(el) {
+		if (!el) return false;
+		return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+	}
+
+	function handleKeydown(e) {
+		if (isTypingTarget(e.target)) return;
+		if (!joined || !game) return;
+
+		if (e.key.toLowerCase() === 'm') {
+			sound.toggle();
+			return;
+		}
+
+		if (game.phase !== 'playing' || !game.currentRound) return;
+		const round = game.currentRound;
+
+		if (round.revealed) {
+			// Odaklanmış bir buton varsa (ör. "Sıradaki Tur"), Enter/Boşluk zaten native olarak
+			// onu tetikler — burada tekrar tetiklemiyoruz ki iki kere ilerlemesin.
+			if ((e.key === ' ' || e.key === 'Enter') && isOwner && e.target.tagName !== 'BUTTON') {
+				e.preventDefault();
+				gameStore.nextRound();
+			}
+			return;
+		}
+
+		const digit = Number(e.key);
+		if (!Number.isInteger(digit) || digit < 1) return;
+
+		if (round.type === 'kim_yapar') {
+			const target = game.players[digit - 1];
+			if (target) vote(target.id);
+		} else if (round.type === 'yalanci' && round.subPhase === 'voting' && !store.isExcluded) {
+			const opt = round.options?.[digit - 1];
+			if (opt) vote(opt.id);
+		}
+	}
+
 	function confirmKick(p) {
 		if (confirm(`${p.nickname} adlı oyuncuyu odadan atmak istediğine emin misin?`)) {
 			gameStore.kickPlayer(p.id);
@@ -286,7 +329,7 @@
 					type="button"
 					aria-label={sound.enabled ? 'Sesi kapat' : 'Sesi aç'}
 					aria-pressed={sound.enabled}
-					title={sound.enabled ? 'Sesi kapat' : 'Sesi aç'}
+					title={sound.enabled ? 'Sesi kapat (M)' : 'Sesi aç (M)'}
 				>
 					{sound.enabled ? '🔊' : '🔇'}
 				</button>
@@ -515,7 +558,7 @@
 					{#if !game.currentRound.revealed}
 						<span class="eyebrow" id="vote-label">Kim yapar?</span>
 						<ul class="vote-list" role="group" aria-labelledby="vote-label">
-							{#each game.players as p (p.id)}
+							{#each game.players as p, i (p.id)}
 								<li>
 									<button
 										class="vote-btn"
@@ -523,6 +566,7 @@
 										aria-pressed={store.myVote === p.id}
 										onclick={() => vote(p.id)}
 									>
+										{#if i < 9}<span class="key-hint" aria-hidden="true">{i + 1}</span>{/if}
 										<span class="dot" style="background:{p.color}" aria-hidden="true"></span>
 										{p.nickname}
 									</button>
@@ -565,7 +609,7 @@
 					{:else}
 						<span class="eyebrow" id="lie-vote-label">Hangisi gerçek?</span>
 						<ul class="vote-list" role="group" aria-labelledby="lie-vote-label">
-							{#each game.currentRound.options as opt (opt.id)}
+							{#each game.currentRound.options as opt, i (opt.id)}
 								<li>
 									<button
 										class="vote-btn"
@@ -573,6 +617,7 @@
 										aria-pressed={store.myVote === opt.id}
 										onclick={() => vote(opt.id)}
 									>
+										{#if i < 9}<span class="key-hint" aria-hidden="true">{i + 1}</span>{/if}
 										{opt.text}
 									</button>
 								</li>
@@ -603,6 +648,7 @@
 						<button class="btn btn-primary big" onclick={() => gameStore.nextRound()}>
 							{game.roundsRemaining > 0 ? 'Sıradaki Tur' : 'Sonuçları Gör'}
 						</button>
+						<p class="hint kbd-hint">boşluk tuşu ile de ilerleyebilirsin</p>
 					{:else}
 						<p class="hint hand">kurucu sıradaki turu başlatacak…</p>
 					{/if}
@@ -1090,6 +1136,23 @@
 	}
 	.vote-btn.selected {
 		background: var(--yellow);
+	}
+	.key-hint {
+		flex-shrink: 0;
+		width: 1.5rem;
+		height: 1.5rem;
+		border-radius: 50%;
+		border: 2px solid var(--ink);
+		background: var(--panel);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 0.75rem;
+		font-family: var(--font-display);
+	}
+	.kbd-hint {
+		font-size: 0.75rem;
+		opacity: 0.6;
 	}
 
 	.results {
