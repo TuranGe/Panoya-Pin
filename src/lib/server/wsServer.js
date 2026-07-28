@@ -6,7 +6,9 @@ import {
 	markDisconnected,
 	clearOwnerGraceTimer,
 	transferOwnership,
-	removePlayer
+	removePlayer,
+	addSpectator,
+	markSpectatorDisconnected
 } from './rooms.js';
 import {
 	addSubmission,
@@ -83,6 +85,10 @@ function broadcastRoom(room) {
 			...extra
 		});
 	}
+	for (const spectator of room.spectators.values()) {
+		if (!spectator.connected) continue;
+		safeSend(spectator.ws, { type: 'state', state, isSpectator: true });
+	}
 }
 
 function cleanNickname(raw) {
@@ -144,7 +150,13 @@ function handleMessage(ws, msg) {
 			const room = getRoom(msg.code);
 			if (!room) return sendError(ws, 'Böyle bir oda bulunamadı.');
 			if (room.phase === 'playing' || room.phase === 'results') {
-				return sendError(ws, 'Bu oyun zaten başladı, bir sonraki oyunda katılabilirsin.');
+				// Oyun zaten başladı: izleyici olarak katılır, bir sonraki oyunda otomatik oyuncu olur
+				const spectator = addSpectator(room, { id: crypto.randomUUID(), nickname: cleanNickname(msg.nickname), ws });
+				ws._roomCode = room.code;
+				ws._spectatorId = spectator.id;
+				safeSend(ws, { type: 'joined', code: room.code, spectatorId: spectator.id, isSpectator: true });
+				broadcastRoom(room);
+				break;
 			}
 			const player = addPlayer(room, { id: crypto.randomUUID(), nickname: cleanNickname(msg.nickname), ws });
 			ws._roomCode = room.code;
@@ -155,19 +167,33 @@ function handleMessage(ws, msg) {
 		}
 		case 'rejoin': {
 			const room = getRoom(msg.code);
-			const player = room && room.players.get(msg.playerId);
-			if (!room || !player) return sendError(ws, 'SESSION_NOT_FOUND');
-			const wasDisconnected = !player.connected;
-			player.ws = ws;
-			player.connected = true;
-			ws._roomCode = room.code;
-			ws._playerId = player.id;
-			if (room.ownerId === player.id) clearOwnerGraceTimer(room);
-			safeSend(ws, { type: 'joined', code: room.code, playerId: player.id });
-			if (wasDisconnected) {
-				notifyOthers(room, { type: 'player_returned', nickname: player.nickname }, ws);
+			if (!room) return sendError(ws, 'SESSION_NOT_FOUND');
+			const player = room.players.get(msg.playerId);
+			if (player) {
+				const wasDisconnected = !player.connected;
+				player.ws = ws;
+				player.connected = true;
+				ws._roomCode = room.code;
+				ws._playerId = player.id;
+				if (room.ownerId === player.id) clearOwnerGraceTimer(room);
+				safeSend(ws, { type: 'joined', code: room.code, playerId: player.id });
+				if (wasDisconnected) {
+					notifyOthers(room, { type: 'player_returned', nickname: player.nickname }, ws);
+				}
+				broadcastRoom(room);
+				break;
 			}
-			broadcastRoom(room);
+			const spectator = room.spectators.get(msg.playerId);
+			if (spectator) {
+				spectator.ws = ws;
+				spectator.connected = true;
+				ws._roomCode = room.code;
+				ws._spectatorId = spectator.id;
+				safeSend(ws, { type: 'joined', code: room.code, spectatorId: spectator.id, isSpectator: true });
+				broadcastRoom(room);
+				break;
+			}
+			sendError(ws, 'SESSION_NOT_FOUND');
 			break;
 		}
 		case 'submit_prompt': {
@@ -263,10 +289,14 @@ function handleMessage(ws, msg) {
 
 		case 'leave': {
 			const room = getRoom(ws._roomCode);
-			if (room && ws._playerId) {
+			if (!room) break;
+			if (ws._playerId) {
 				const player = room.players.get(ws._playerId);
 				markDisconnected(room, ws._playerId, () => broadcastRoom(room));
 				if (player) notifyOthers(room, { type: 'player_left', nickname: player.nickname }, ws);
+				broadcastRoom(room);
+			} else if (ws._spectatorId) {
+				markSpectatorDisconnected(room, ws._spectatorId);
 				broadcastRoom(room);
 			}
 			break;
@@ -317,11 +347,16 @@ export function attachGameServer(httpServer) {
 
 		ws.on('close', () => {
 			const room = getRoom(ws._roomCode);
-			if (!room || !ws._playerId) return;
-			const player = room.players.get(ws._playerId);
-			markDisconnected(room, ws._playerId, () => broadcastRoom(room));
-			if (player) notifyOthers(room, { type: 'player_left', nickname: player.nickname }, ws);
-			broadcastRoom(room);
+			if (!room) return;
+			if (ws._playerId) {
+				const player = room.players.get(ws._playerId);
+				markDisconnected(room, ws._playerId, () => broadcastRoom(room));
+				if (player) notifyOthers(room, { type: 'player_left', nickname: player.nickname }, ws);
+				broadcastRoom(room);
+			} else if (ws._spectatorId) {
+				markSpectatorDisconnected(room, ws._spectatorId);
+				broadcastRoom(room);
+			}
 		});
 	});
 

@@ -2,6 +2,7 @@
 	import { gameStore } from '$lib/client/socket.svelte.js';
 	import { sound } from '$lib/client/sound.svelte.js';
 	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 
 	const store = gameStore.state;
 
@@ -9,6 +10,19 @@
 	let code = $state('');
 	let nickname = $state(store.nickname || '');
 	let busy = $state(false);
+	let totalGamesPlayed = $state(null);
+
+	onMount(async () => {
+		try {
+			const res = await fetch('/api/stats');
+			if (res.ok) {
+				const data = await res.json();
+				totalGamesPlayed = data.totalGamesPlayed;
+			}
+		} catch {
+			// bu tamamen dekoratif bir istatistik, sessizce yok say
+		}
+	});
 
 	function handleCreate(e) {
 		e.preventDefault();
@@ -23,7 +37,7 @@
 		e.preventDefault();
 		const cleanCode = code.trim().toUpperCase();
 		const name = nickname.trim();
-		if (cleanCode.length !== 6 || !name) return;
+		if (cleanCode.length !== 4 || !name) return;
 		sound.unlock();
 		busy = true;
 		gameStore.clearError();
@@ -50,6 +64,11 @@
 			Bir tane bile aynı şekilde oynanmaz — çünkü içeriği siz yazıyorsınız. Kod paylaş, herkes
 			kendi telefonundan ya da bilgisayarından katılsın.
 		</p>
+		{#if totalGamesPlayed !== null}
+			<p class="stat-line hand">
+				{totalGamesPlayed > 0 ? `şimdiye kadar ${totalGamesPlayed} oyun oynandı 🎉` : 'ilk oyunu sen başlat! 🎉'}
+			</p>
+		{/if}
 	</div>
 
 	<div class="board" aria-hidden="true">
@@ -79,7 +98,7 @@
 				class="input code-input"
 				placeholder="ODA KODU"
 				aria-label="Oda kodu"
-				maxlength="6"
+				maxlength="4"
 				bind:value={code}
 				oninput={() => (code = code.toUpperCase())}
 				autocomplete="off"
@@ -87,7 +106,7 @@
 			/>
 			<input class="input" placeholder="Takma adın" aria-label="Takma adın" maxlength="20" bind:value={nickname} autocomplete="off" />
 			{#if store.error}<p class="error" role="alert">{store.error}</p>{/if}
-			<button class="btn btn-yellow big" type="submit" disabled={code.trim().length !== 6 || !nickname.trim() || busy}>
+			<button class="btn btn-yellow big" type="submit" disabled={code.trim().length !== 4 || !nickname.trim() || busy}>
 				{busy ? 'Katılıyor…' : 'Katıl'}
 			</button>
 			<button class="btn btn-secondary" type="button" onclick={() => (mode = 'landing')}>Geri</button>
@@ -187,6 +206,12 @@
 		line-height: 1.55;
 		max-width: 460px;
 		margin: 0 auto;
+	}
+
+	.stat-line {
+		font-size: 1.2rem;
+		color: var(--ink);
+		margin-top: 0.5rem;
 	}
 
 	.board {

@@ -1,5 +1,5 @@
 import { DEFAULT_KIM_YAPAR_PROMPTS, DEFAULT_YALANCI_PROMPTS } from './seedPrompts.js';
-import { freshStats } from './rooms.js';
+import { freshStats, promoteSpectatorsToPlayers, globalStats } from './rooms.js';
 
 export const MIN_PLAYERS = 3;
 export const MIN_POOL_TO_START = 4;
@@ -112,16 +112,20 @@ export function startGame(room) {
 	startNextRound(room);
 }
 
+function finishGame(room) {
+	room.phase = 'results';
+	room.currentRound = null;
+	globalStats.totalGamesPlayed += 1;
+}
+
 export function startNextRound(room) {
 	if (room.maxRounds && room.roundNumber >= room.maxRounds) {
-		room.phase = 'results';
-		room.currentRound = null;
+		finishGame(room);
 		return;
 	}
 	const next = room.pool.find((p) => !room.usedIds.has(p.id));
 	if (!next) {
-		room.phase = 'results';
-		room.currentRound = null;
+		finishGame(room);
 		return;
 	}
 	room.usedIds.add(next.id);
@@ -311,6 +315,7 @@ export function resetForReplay(room) {
 		p.score = 0;
 		p.stats = freshStats();
 	}
+	promoteSpectatorsToPlayers(room);
 	// room.pool bilerek temizlenmiyor: grubun girdiği içerikler bir sonraki oyunda da kullanılabilsin
 }
 
@@ -506,6 +511,7 @@ export function getPublicState(room) {
 		ownerId: room.ownerId,
 		selectedMode: room.selectedMode,
 		maxRounds: room.maxRounds,
+		spectatorCount: [...room.spectators.values()].filter((s) => s.connected).length,
 		players,
 		poolCount: room.pool.length,
 		submittedCount: room.pool.filter((p) => !p.isDefault).length,

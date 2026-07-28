@@ -13,7 +13,7 @@ else, they just hold the authority to advance the game (the "★ host" badge).
 ## How to play
 
 1. Someone hits **"Create Room"** on the homepage, enters a nickname → gets a
-   6-letter room code and joins the game as the "host".
+   4-letter room code and joins the game as the "host".
 2. Everyone else hits **"Join Room"** and enters the code and their own
    nickname — from their own phone or computer, wherever they are.
 3. **Mode & length select**: in the lobby, the host picks the game mode
@@ -54,7 +54,14 @@ with just 3 people.
 
 Every round has a **25-second timer**; when it runs out, anyone who hasn't
 responded is simply counted as having passed, and the round resolves
-automatically — you don't have to wait for everyone.
+automatically — you don't have to wait for everyone. On desktop, number
+keys vote for the matching player/answer, Space/Enter (host only) advances
+past a revealed round, and `M` toggles sound.
+
+If someone joins after the game has already started, they join as a
+**spectator** — they see everything live but can't vote or submit. As soon
+as the host starts a new game, any spectators still around are automatically
+turned into real players.
 
 If the room host (★) refreshes their page, they don't lose host status (there's
 a ~15-second grace period for brief interruptions). The host can transfer
@@ -67,6 +74,14 @@ another connected player — the game never gets stuck waiting on one person.
 ```bash
 npm install
 npm run dev -- --open
+```
+
+Or with Docker, if you just want it running somewhere without installing
+Node locally:
+
+```bash
+docker build -t panoya-pin .
+docker run -p 3000:3000 panoya-pin
 ```
 
 Create a room, send the invite link (there's a copy-link button) to your
@@ -101,26 +116,51 @@ to test from a phone on your local network, use `npm run dev -- --host`.
   playing through the whole pool (`room.maxRounds`) — the pool is
   auto-topped-up with defaults if needed so the requested count is always
   reachable (see `startGame` in `gameLogic.js`).
+- **Spectator mode**: joining a room that's already `playing`/`results` no
+  longer gets rejected — you join as a read-only spectator (`room.spectators`
+  in `rooms.js`) who sees everything but can't vote or submit. When the host
+  hits "Play Again", any spectators still connected are automatically
+  promoted into real players for the next game (`promoteSpectatorsToPlayers`).
 - The client keeps a single shared WebSocket connection
   (`src/lib/client/socket.svelte.js`, reactive via Svelte 5 runes); even after
   a page refresh, it automatically resumes where it left off using the room
   code/player id stored in `localStorage`.
-- Two routes: `/` (landing) and `/play/[code]` (the single screen everyone
-  plays on — extra control buttons appear there if you're the host).
+- Three routes: `/` (landing), `/play/[code]` (the single screen everyone
+  plays on — extra control buttons appear there if you're the host), plus two
+  tiny JSON API routes described below.
 - **Operational basics**: `GET /health` (`src/routes/health/+server.js`)
-  returns `{ status, uptime, rooms }` for deploy-platform health checks, and
-  a simple per-connection rate limiter (`wsServer.js`) drops messages beyond
+  returns `{ status, uptime, rooms }` for deploy-platform health checks,
+  `GET /api/stats` returns `{ totalGamesPlayed, activeRooms }` (a fun,
+  non-personal counter shown on the landing page), and a simple
+  per-connection rate limiter (`wsServer.js`) drops messages beyond
   ~40/second from a single socket so one buggy or malicious client can't
-  flood a room. Neither is a substitute for real abuse protection (no
-  per-IP/account limits yet) if you're opening this up publicly — see the
-  roadmap below.
+  flood a room. Neither the health check nor the rate limiter is a
+  substitute for real abuse protection (no per-IP/account limits yet) if
+  you're opening this up publicly — see the roadmap below.
+
+### A shared-state gotcha (and how it's handled)
+
+`server.js` attaches the WebSocket server by importing `src/lib/server/*.js`
+directly, as plain unbundled Node modules. SvelteKit's HTTP routes
+(`/health`, `/api/stats`) reach the same files through the adapter-node
+build output, which bundles first-party `src/` code separately. That means
+the two "sides" can end up loading **two different instances** of the same
+module — a `rooms.js` importing `new Map()` at the top level would give the
+WebSocket server one `Map` and the HTTP routes a different, always-empty
+one. `rooms.js` works around this by stashing the room registry and the
+game counter on `globalThis` instead of a plain module-level variable, so
+both sides always resolve to the exact same object no matter how many times
+the module gets loaded. If you add more state that needs to be visible from
+both an HTTP route and the WebSocket server, follow the same pattern.
 
 ### Why WebSocket + in-memory state instead of serverless?
 
 The game needs long-lived connections and shared, frequently-updated room
 state — that's a better fit for a single, always-on Node process (Railway,
 Fly.io, Render, or your own VPS) than a typical serverless function.
-`server.js` is written exactly for that.
+`server.js` is written exactly for that. A `Dockerfile` is included if you'd
+rather self-host on a VPS or any container platform: `docker build -t
+panoya-pin . && docker run -p 3000:3000 panoya-pin`.
 
 ## Design
 
@@ -158,6 +198,17 @@ A few extra touches reinforce that energy:
   either opens the native share sheet (`navigator.share`, mostly mobile) or
   downloads it (`src/lib/client/shareCard.js`). No image assets, no server
   involvement.
+- **Keyboard shortcuts** (desktop-friendly) — number keys vote for the
+  matching player/answer (small numbered badges on each option show which),
+  Space/Enter advances to the next round if you're the host and results are
+  showing, and `M` toggles sound. Shortcuts are ignored while a text field
+  has focus, so they never interfere with writing a prompt or answer.
+- A small **"X games played"** line on the landing page (`GET /api/stats`)
+  — a non-personal, purely-for-fun counter of how many games have finished
+  on this server since it last restarted.
+- **Spectators** get a 👁️ badge instead of a score, see a "watching" message
+  instead of vote buttons/forms, and the round header shows how many people
+  are currently watching (`game.spectatorCount`).
 
 ### Accessibility
 
@@ -184,18 +235,25 @@ node tests/reconnect-mid-game.test.mjs
 node tests/yalanci-kim.test.mjs
 node tests/awards.test.mjs
 node tests/round-cap-and-limits.test.mjs
+node tests/spectator.test.mjs
 ```
 
-- `edge-cases.test.mjs` — too few players, blocking late joins, ownership
-  surviving a brief disconnect, ownership transfer on a permanent departure,
-  mode selection being required/enforced, and `player_left`/`player_returned`
-  connection notifications reaching everyone except the affected player.
+- `edge-cases.test.mjs` — too few players, joining after the game has
+  started becoming a spectator (not an error), ownership surviving a brief
+  disconnect, ownership transfer on a permanent departure, mode selection
+  being required/enforced, and `player_left`/`player_returned` connection
+  notifications reaching everyone except the affected player.
 - `new-features.test.mjs` — ownership transfer, kicking a player, a round
   auto-resolving when its timer runs out.
 - `round-cap-and-limits.test.mjs` — a game capped at 5 rounds stops exactly
   there even with more content available, and a connection sending 60
   messages in a burst gets throttled (and un-throttled once the window
   resets).
+- `spectator.test.mjs` — the full spectator lifecycle: joining mid-game,
+  votes/submissions from a spectator having no effect, staying a spectator
+  through the results screen, then getting promoted to a real (playable)
+  player as soon as the host starts a new game — plus a check that the
+  global game counter actually incremented.
 - `reconnect-mid-game.test.mjs` — a player reconnecting after the game has
   already started (verifies the server returns a valid state without
   erroring).
@@ -234,6 +292,31 @@ mode.
   which one is real. Guessing correctly scores +10; each person you fool with
   your fake answer scores you +5; the asker gets a flat +5. The asker can
   neither write nor vote (they already know the answer).
+
+To add a new mode:
+
+- `src/lib/server/gameLogic.js` — a mode's round/voting/scoring logic,
+  and add its identifier to `VALID_MODES`
+- `src/lib/server/wsServer.js` — the message types that drive that logic
+- `src/routes/play/[code]/+page.svelte` — the UI for that phase (mode card
+  in the lobby, prompt form in the collecting phase, round UI in-game)
+
+One idea for what's next: **"Whose Line Is It?"** — real quotes/moments are
+shown, and players guess who they belong to.
+
+## Roadmap / deliberately out of scope
+
+- **Persistent group library**: prompts only live in memory for the lifetime
+  of a room (cleaned up after 10 minutes of inactivity). If you want the same
+  group to keep adding to the same library week after week, the natural next
+  step is tying the pool to a persistent "group code" instead of the
+  ephemeral room code, and writing it to a lightweight database like
+  SQLite/Drizzle.
+- **Content moderation**: this was designed as a friend-group game (everyone
+  trusts each other). If you're planning a public, multi-tenant version open
+  to strangers, you'll want a moderation/reporting mechanism for submitted
+  text, plus per-IP/account rate limits and room-creation throttling on top
+  of the existing per-connection message limiter.
 
 ## License
 

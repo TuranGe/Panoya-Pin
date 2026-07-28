@@ -17,6 +17,7 @@ function makeStore() {
 		nickname: browser ? localStorage.getItem(STORAGE_NICKNAME) || '' : '',
 		game: null, // sunucudan gelen son state
 		isOwner: false,
+		isSpectator: false,
 		myVote: null,
 		isExcluded: false,
 		myFakeSubmitted: false,
@@ -45,6 +46,7 @@ function makeStore() {
 		store.playerId = null;
 		store.game = null;
 		store.isOwner = false;
+		store.isSpectator = false;
 		if (browser) {
 			localStorage.removeItem(STORAGE_CODE);
 			localStorage.removeItem(STORAGE_PLAYER_ID);
@@ -83,7 +85,8 @@ function makeStore() {
 			switch (msg.type) {
 				case 'joined':
 					store.code = msg.code;
-					store.playerId = msg.playerId;
+					store.playerId = msg.playerId ?? msg.spectatorId;
+					store.isSpectator = !!msg.isSpectator;
 					persist();
 					onJoined?.(msg.code);
 					onJoined = null;
@@ -94,6 +97,9 @@ function makeStore() {
 					store.isOwner = !!msg.isOwner;
 					store.isExcluded = !!msg.isExcluded;
 					store.myFakeSubmitted = !!msg.myFakeSubmitted;
+					// Bir izleyici yeni oyunda otomatik oyuncu olduğunda, sunucudan artık
+					// isSpectator:true olmayan bir state gelir — bayrağı buna göre kendiliğinden düzeltiyoruz.
+					store.isSpectator = !!msg.isSpectator;
 					break;
 				case 'error':
 					store.error = msg.message;

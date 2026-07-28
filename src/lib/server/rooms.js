@@ -1,8 +1,27 @@
 // In-memory oda (room) deposu. Tek sunucu örneği için yeterli; büyütmek istersen
 // bu Map'i Redis gibi paylaşılan bir depoya taşımak yeterli olur.
+//
+// ÖNEMLİ: server.js, bu dosyayı SvelteKit'in derleme/paketleme sürecinin DIŞINDA,
+// düz bir Node import'uyla yüklüyor (WebSocket sunucusunu bağlamak için). SvelteKit
+// rotaları (`/health`, `/api/stats` gibi) ise bu dosyanın build/ çıktısına gömülü,
+// AYRI bir paketlenmiş kopyasını kullanıyor. İki taraf da aynı `rooms`/`globalStats`
+// nesnesini görsün diye, bunları modül kapsamında değil `globalThis` üzerinde
+// tutuyoruz — böylece hangi kopya önce yüklenirse yüklensin, ikisi de aynı tekil
+// nesneyi paylaşır.
+const GLOBAL_KEY = '__panoyaPinGameState__';
+if (!globalThis[GLOBAL_KEY]) {
+	globalThis[GLOBAL_KEY] = {
+		rooms: new Map(),
+		globalStats: { totalGamesPlayed: 0 }
+	};
+}
 
 /** @type {Map<string, Room>} */
-export const rooms = new Map();
+export const rooms = globalThis[GLOBAL_KEY].rooms;
+
+/** Sunucu süreci boyunca tamamlanan oyun sayısı — sadece bellekte tutulur, süreç
+ *  yeniden başlarsa sıfırlanır. Kalıcılık istersen basit bir dosyaya/DB'ye yazmak yeterli olur. */
+export const globalStats = globalThis[GLOBAL_KEY].globalStats;
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışabilecek karakterler (O/0, I/1) çıkarıldı
 const OWNER_GRACE_MS = Number(process.env.OWNER_GRACE_MS) || 15000; // owner bağlantısı koparsa (ör. sayfa yenileme) sahiplik hemen devrolmez, bu kadar beklenir
@@ -21,7 +40,7 @@ const PLAYER_COLORS = [
 function generateCode() {
 	let code;
 	do {
-		code = Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+		code = Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 	} while (rooms.has(code));
 	return code;
 }
@@ -70,10 +89,19 @@ export function freshStats() {
  * @property {'lobby'|'collecting'|'playing'|'results'} phase
  * @property {'kim_yapar'|'yalanci'|'mixed'|null} selectedMode
  * @property {Map<string, Player>} players
+ * @property {Map<string, Spectator>} spectators
  * @property {Submission[]} pool
  * @property {Set<string>} usedIds
  * @property {number} roundNumber
  * @property {object | null} currentRound
+ */
+
+/**
+ * @typedef {Object} Spectator
+ * @property {string} id
+ * @property {string} nickname
+ * @property {boolean} connected
+ * @property {any} ws
  */
 
 export function createRoom() {
@@ -88,6 +116,7 @@ export function createRoom() {
 		selectedMode: null, // 'kim_yapar' | 'yalanci' | 'mixed' — beslemeyi başlatmadan önce owner seçer
 		maxRounds: null, // owner'ın seçtiği tur sınırı (null = havuzdaki her şey oynanır)
 		players: new Map(),
+		spectators: new Map(), // oyun başladıktan sonra katılanlar — bir sonraki oyunda otomatik oyuncu olurlar
 		pool: [],
 		usedIds: new Set(),
 		roundNumber: 0,
@@ -108,6 +137,32 @@ export function addPlayer(room, { id, nickname, ws }) {
 	room.players.set(id, player);
 	if (!room.ownerId) room.ownerId = id; // odayı kuran ilk kişi sahibi olur
 	return player;
+}
+
+/** Oyun zaten başlamışken katılanlar izleyici olur — oynayamaz/oy veremez ama her şeyi görür. */
+export function addSpectator(room, { id, nickname, ws }) {
+	/** @type {Spectator} */
+	const spectator = { id, nickname, connected: true, ws };
+	room.spectators.set(id, spectator);
+	return spectator;
+}
+
+export function markSpectatorDisconnected(room, spectatorId) {
+	const s = room.spectators.get(spectatorId);
+	if (s) s.connected = false;
+}
+
+/** Yeni oyun başlarken (play_again), hâlâ bağlı olan izleyicileri gerçek oyuncuya çevirir. */
+export function promoteSpectatorsToPlayers(room) {
+	for (const s of room.spectators.values()) {
+		if (!s.connected || room.players.has(s.id)) continue;
+		addPlayer(room, { id: s.id, nickname: s.nickname, ws: s.ws });
+		if (s.ws) {
+			s.ws._playerId = s.id;
+			delete s.ws._spectatorId;
+		}
+	}
+	room.spectators.clear();
 }
 
 /**

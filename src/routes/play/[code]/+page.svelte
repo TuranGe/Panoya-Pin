@@ -341,10 +341,16 @@
 		</header>
 
 		<div class="me-bar">
-			<span class="dot" style="background:{me?.color}" aria-hidden="true"></span>
-			<span class="name">{me?.nickname}</span>
-			{#if isOwner}<span class="owner-tag">★ kurucu</span>{/if}
-			<span class="score"><AnimatedScore value={me?.score ?? 0} /> puan</span>
+			{#if store.isSpectator}
+				<span class="spectator-icon" aria-hidden="true">👁️</span>
+				<span class="name">{store.nickname || 'İzleyici'}</span>
+				<span class="score spectator-badge">izliyor</span>
+			{:else}
+				<span class="dot" style="background:{me?.color}" aria-hidden="true"></span>
+				<span class="name">{me?.nickname}</span>
+				{#if isOwner}<span class="owner-tag">★ kurucu</span>{/if}
+				<span class="score"><AnimatedScore value={me?.score ?? 0} /> puan</span>
+			{/if}
 		</div>
 
 		{#if game.phase === 'lobby'}
@@ -541,6 +547,9 @@
 					{#if secondsLeft !== null}
 						<span class="timer-pill" class:urgent={secondsLeft <= 5}>⏱ {secondsLeft}s</span>
 					{/if}
+					{#if game.spectatorCount > 0}
+						<span class="pill" title="{game.spectatorCount} kişi izliyor">👁️ {game.spectatorCount}</span>
+					{/if}
 				</div>
 
 				{#if game.currentRound.type === 'yalanci' && game.currentRound.askedBy}
@@ -556,23 +565,27 @@
 
 				{#if game.currentRound.type === 'kim_yapar'}
 					{#if !game.currentRound.revealed}
-						<span class="eyebrow" id="vote-label">Kim yapar?</span>
-						<ul class="vote-list" role="group" aria-labelledby="vote-label">
-							{#each game.players as p, i (p.id)}
-								<li>
-									<button
-										class="vote-btn"
-										class:selected={store.myVote === p.id}
-										aria-pressed={store.myVote === p.id}
-										onclick={() => vote(p.id)}
-									>
-										{#if i < 9}<span class="key-hint" aria-hidden="true">{i + 1}</span>{/if}
-										<span class="dot" style="background:{p.color}" aria-hidden="true"></span>
-										{p.nickname}
-									</button>
-								</li>
-							{/each}
-						</ul>
+						{#if store.isSpectator}
+							<p class="hint">👁️ Oyuncular oy veriyor, sonuçları birazdan göreceksin…</p>
+						{:else}
+							<span class="eyebrow" id="vote-label">Kim yapar?</span>
+							<ul class="vote-list" role="group" aria-labelledby="vote-label">
+								{#each game.players as p, i (p.id)}
+									<li>
+										<button
+											class="vote-btn"
+											class:selected={store.myVote === p.id}
+											aria-pressed={store.myVote === p.id}
+											onclick={() => vote(p.id)}
+										>
+											{#if i < 9}<span class="key-hint" aria-hidden="true">{i + 1}</span>{/if}
+											<span class="dot" style="background:{p.color}" aria-hidden="true"></span>
+											{p.nickname}
+										</button>
+									</li>
+								{/each}
+							</ul>
+						{/if}
 					{:else}
 						<ul class="results">
 							{#each sortedResults as r (r.id)}
@@ -586,7 +599,9 @@
 						</ul>
 					{/if}
 				{:else if game.currentRound.subPhase === 'writing' && !game.currentRound.revealed}
-					{#if store.isExcluded}
+					{#if store.isSpectator}
+						<p class="hint">👁️ Oyuncular sahte cevap yazıyor…</p>
+					{:else if store.isExcluded}
 						<p class="hint">Bu senin sorun — diğerleri sahte cevap yazarken bekle.</p>
 					{:else if store.myFakeSubmitted}
 						<p class="hint">Cevabın gönderildi, diğerlerini bekliyoruz…</p>
@@ -604,7 +619,9 @@
 						</form>
 					{/if}
 				{:else if !game.currentRound.revealed}
-					{#if store.isExcluded}
+					{#if store.isSpectator}
+						<p class="hint">👁️ Oyuncular oy veriyor…</p>
+					{:else if store.isExcluded}
 						<p class="hint">Sen soruyorsun — oy veremezsin, sonucu bekle.</p>
 					{:else}
 						<span class="eyebrow" id="lie-vote-label">Hangisi gerçek?</span>
@@ -667,6 +684,9 @@
 		{:else if game.phase === 'results'}
 			<section class="stage centered">
 				<p class="eyebrow">Oyun Bitti</p>
+				{#if store.isSpectator}
+					<p class="hint">👁️ İzliyordun — bir sonraki oyunda gerçek oyuncu olarak katılacaksın.</p>
+				{/if}
 				{#if game.players[0]}
 					<h2 class="display winner">
 						<span class="hand">bu grubun efsanesi:</span><br />
@@ -842,6 +862,19 @@
 		border: 2px solid var(--ink);
 		border-radius: 999px;
 		padding: 0.15rem 0.5rem;
+	}
+	.spectator-icon {
+		font-size: 1.1rem;
+		flex-shrink: 0;
+	}
+	.spectator-badge {
+		font-size: 0.75rem;
+		font-weight: 800;
+		background: var(--panel);
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		padding: 0.25rem 0.6rem;
+		color: var(--ink);
 	}
 	.dot {
 		width: 12px;

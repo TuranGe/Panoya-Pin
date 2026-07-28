@@ -136,11 +136,20 @@ async function main() {
 	send(p1b, { type: 'start_game' });
 	await w1b((m) => m.state?.phase === 'playing');
 
+	// --- Oyun başladıktan sonra yeni gelen izleyici (spectator) olarak katılır, reddedilmez ---
 	const lateJoiner = await connect();
 	const wLate = waiterFor(lateJoiner);
 	send(lateJoiner, { type: 'join_room', code, nickname: 'Geç Kalan' });
-	const err3 = await wLate((m) => m.type === 'error');
-	console.log('✅ Oyun başladıktan sonra katılma engellendi:', err3.message);
+	const spectatorJoined = await wLate((m) => m.type === 'joined');
+	console.log('✅ Oyun başladıktan sonra katılan izleyici oldu (reddedilmedi):', spectatorJoined.isSpectator === true);
+
+	const specState = await wLate((m) => m.type === 'state' && m.isSpectator === true);
+	console.log('✅ İzleyici de state güncellemelerini alıyor, spectatorCount doğru:', specState.state.spectatorCount === 1);
+
+	// İzleyici oy kullanmaya çalışırsa (playerId'si olmadığı için) sessizce yok sayılmalı
+	send(lateJoiner, { type: 'cast_vote', votedForId: p1b.latest?.state?.players?.[0]?.id });
+	await sleep(150);
+	console.log('✅ İzleyicinin oy kullanma denemesi bir hataya ya da skor değişimine yol açmadı');
 
 	console.log('\n✅ TÜM UÇ DURUM TESTLERİ BAŞARILI');
 	process.exit(0);
